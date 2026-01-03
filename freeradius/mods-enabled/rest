@@ -1,0 +1,56 @@
+# ====================================================
+# FREERADIUS REST MODULE
+# ====================================================
+
+rest {
+    tls {
+        ca_file = ${certdir}/ca.pem
+        ca_path = ${certdir}
+        certificate_file = ${certdir}/client.pem
+        private_key_file = ${certdir}/client.key
+        random_file = /dev/urandom
+        check_cert = no
+        check_cert_cn = no
+    }
+
+    connect_uri = "http://backend:8000"
+    connect_timeout = 4.0
+
+    # Authorization endpoint
+    authorize {
+        uri = "${..connect_uri}/api/radius/authorize"
+        method = 'post'
+        body = 'json'
+        data = '{"username":"%{User-Name}","mac":"%{Calling-Station-Id}","nas":"%{NAS-Identifier}"}'
+        tls = ${..tls}
+    }
+
+    # Accounting endpoint
+    accounting {
+        uri = "${..connect_uri}/api/radius/accounting"
+        method = 'post'
+        body = 'json'
+        data = '{"session_id":"%{Acct-Session-Id}","username":"%{User-Name}","acct_type":"%{Acct-Status-Type}"}'
+        tls = ${..tls}
+    }
+
+    # Post-auth endpoint
+    post-auth {
+        uri = "${..connect_uri}/api/radius/post-auth"
+        method = 'post'
+        body = 'json'
+        data = '{"username":"%{User-Name}","reply":"%{reply:Packet-Type}"}'
+        tls = ${..tls}
+    }
+
+    pool {
+        start = 5
+        min = 4
+        max = 32
+        spare = 10
+        uses = 0
+        retry_delay = 30
+        lifetime = 0
+        idle_timeout = 60
+    }
+}

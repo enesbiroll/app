@@ -1,0 +1,91 @@
+# ====================================================
+# FREERADIUS SQL MODULE - MYSQL BACKEND
+# ====================================================
+
+sql {
+    driver = "rlm_sql_mysql"
+    dialect = "mysql"
+
+    server = "${MYSQL_HOST}"
+    port = ${MYSQL_PORT}
+    login = "${MYSQL_USER}"
+    password = "${MYSQL_PASSWORD}"
+    radius_db = "${MYSQL_DATABASE}"
+
+    # Connection pool
+    pool {
+        start = 5
+        min = 4
+        max = 32
+        spare = 10
+        uses = 0
+        retry_delay = 30
+        lifetime = 0
+        idle_timeout = 60
+    }
+
+    # Query timeout
+    query_timeout = 5
+
+    # Read clients (NAS) from database
+    read_clients = yes
+    client_table = "firewalls"
+
+    # Authorization queries
+    authorize_check_query = "\
+        SELECT \
+            CASE \
+                WHEN d.mac_address IS NOT NULL AND d.status = 'authorized' THEN 'Auth-Type := Accept' \
+                WHEN hu.username IS NOT NULL AND hu.status = 'active' \
+                    AND (hu.valid_from IS NULL OR hu.valid_from <= NOW()) \
+                    AND (hu.valid_until IS NULL OR hu.valid_until >= NOW()) \
+                    AND (hu.linked_mac_address IS NULL OR hu.linked_mac_address = '%{Calling-Station-Id}') \
+                THEN hu.password_hash \
+                ELSE NULL \
+            END AS value, \
+            'check' AS op \
+        FROM (SELECT REPLACE(REPLACE('%{Calling-Station-Id}', '-', ':'), '.', ':') AS normalized_mac) AS mac_norm \
+        LEFT JOIN devices d ON d.mac_address = mac_norm.normalized_mac AND d.status = 'authorized' \
+        LEFT JOIN hotspot_users hu ON hu.username = '%{User-Name}' AND hu.status = 'active' \
+        WHERE d.mac_address IS NOT NULL OR hu.username IS NOT NULL"
+
+    authorize_reply_query = "\
+        SELECT \
+            'Session-Timeout' AS attribute, \
+            '3600' AS value, \
+            ':=' AS op \
+        FROM dual"
+
+    # Accounting queries
+    accounting_start_query = "\
+        INSERT INTO radius_sessions \
+            (session_id, username, mac_address, ip_address, nas_identifier, nas_ip_address, session_start, status) \
+        VALUES \
+            ('%{Acct-Session-Id}', '%{User-Name}', '%{Calling-Station-Id}', '%{Framed-IP-Address}', \
+             '%{NAS-Identifier}', '%{NAS-IP-Address}', NOW(), 'active')"
+
+    accounting_stop_query = "\
+        UPDATE radius_sessions SET \
+            session_stop = NOW(), \
+            session_duration = '%{Acct-Session-Time}', \
+            input_octets = '%{Acct-Input-Octets}', \
+            output_octets = '%{Acct-Output-Octets}', \
+            terminate_cause = '%{Acct-Terminate-Cause}', \
+            status = 'stopped' \
+        WHERE session_id = '%{Acct-Session-Id}'"
+
+    accounting_update_query = "\
+        UPDATE radius_sessions SET \
+            session_duration = '%{Acct-Session-Time}', \
+            input_octets = '%{Acct-Input-Octets}', \
+            output_octets = '%{Acct-Output-Octets}' \
+        WHERE session_id = '%{Acct-Session-Id}'"
+
+    # Post-auth query (logging)
+    post-auth_query = "\
+        INSERT INTO audit_logs \
+            (action, entity_type, details, ip_address, created_at) \
+        VALUES \
+            ('radius_auth', 'session', JSON_OBJECT('username', '%{User-Name}', 'mac', '%{Calling-Station-Id}', 'result', 'success'), \
+             '%{Framed-IP-Address}', NOW())"
+}
