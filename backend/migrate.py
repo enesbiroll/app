@@ -4,7 +4,7 @@
 import os
 import sys
 import time
-import MySQLdb
+import pymysql as MySQLdb
 from pathlib import Path
 
 def wait_for_mysql(host, port, user, password, database, max_attempts=30):
